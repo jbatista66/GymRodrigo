@@ -134,6 +134,16 @@
   .fd-row:disabled { cursor: default; }
   .fd-kcal { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .pick-btn { padding: 12px; }
+  .cal-head { justify-content: space-between; }
+  .cal-nav { background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.25); color: #fff; border-radius: 8px; width: 36px; height: 32px;
+    font-size: 20px; line-height: 1; cursor: pointer; font-family: inherit; }
+  .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; text-align: center; }
+  .cal-w { font-size: 10px; color: var(--muted); font-weight: 700; padding: 2px 0; }
+  .cal-d { display: flex; align-items: center; justify-content: center; height: 36px; border-radius: 8px; font-size: 13px; color: var(--muted);
+    border: 1px solid transparent; font-family: inherit; background: none; }
+  .cal-d.today { border-color: var(--yellow); color: var(--text); }
+  .cal-d.on { background: var(--green); color: #fff; font-weight: 800; cursor: pointer; border-color: var(--green); }
+  .cal-d.on.today { border-color: var(--yellow); box-shadow: 0 0 0 2px var(--yellow) inset; }
   .reco { margin: 6px 0 2px; }
   .reco .kg-val { font-size: 14px; }
   .reco .kg-goal { font-size: 11px; margin-top: 1px; }
@@ -1413,23 +1423,46 @@ function foldOpen(key) {
   if (f !== undefined) return f ? ' open' : '';
   return key === 'cloud' && CL.token && CL.status === 'error' ? ' open' : '';
 }
+// ===== Calendario de entrenos (HIST) =====
+let CALM = null, CAL_OPEN = null;   // mes mostrado (yyyy-mm) y día tocado; se reinician al salir de la pestaña
+const MESES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+function calendarHtml() {
+  const t = todayISO(); if (!CALM) CALM = t.slice(0, 7);
+  const [y, m] = CALM.split('-').map(Number), first = new Date(y, m - 1, 1), days = new Date(y, m, 0).getDate();
+  const lead = (first.getDay() + 6) % 7, byDate = {};
+  S.sessions.forEach(se => { (byDate[se.date] = byDate[se.date] || []).push(se); });
+  let n = 0, cells = '';
+  for (let i = 0; i < lead; i++) cells += '<span></span>';
+  for (let d = 1; d <= days; d++) {
+    const iso = y + '-' + pad(m) + '-' + pad(d), ss = byDate[iso];
+    if (ss) n++;
+    const tip = ss ? ss.map(x => { const dd = PLAN.find(p => p.key === x.day); return dd ? dd.title : x.day; }).join(' + ') : '';
+    cells += ss ? `<button class="cal-d on${iso === t ? ' today' : ''}" data-act="cal-day" data-date="${iso}" title="${esc(tip)}">${d}</button>`
+                : `<span class="cal-d${iso === t ? ' today' : ''}">${d}</span>`;
+  }
+  return `<div class="day-card"><div class="day-title tool cal-head"><button class="cal-nav" data-act="cal-move" data-d="-1" aria-label="Mes anterior">‹</button>
+      <span>${MESES[m - 1]} ${y}</span><button class="cal-nav" data-act="cal-move" data-d="1" aria-label="Mes siguiente">›</button></div>
+    <div class="day-body"><div class="cal-grid">${['L','M','X','J','V','S','D'].map(x => `<span class="cal-w">${x}</span>`).join('')}${cells}</div>
+    <div class="hist-meta" style="margin-top:8px">${n ? `${n} día${n === 1 ? '' : 's'} entrenado${n === 1 ? '' : 's'} este mes · toca un día para ver la sesión` : 'Ningún entreno este mes'}</div></div></div>`;
+}
 function renderHistory() {
   const list = sessionsSorted();
   let h = `<div class="week-header"><h2>Historial de entrenamientos</h2></div>
     <div class="week-sub">${list.length} sesiones guardadas${list.length ? ' · última ' + fmtDate(list[0].date) : ''}</div>`;
+  h += calendarHtml();
   // Sesiones
-  h += `<div class="day-card"><div class="day-title tool">Sesiones</div>`;
+  h += `<details class="day-card plan-fold" data-fold="ses"${foldOpen('ses')}><summary class="day-title tool">Sesiones (${list.length})</summary>`;
   if (!list.length) h += `<div class="day-body"><div class="empty">Guarda tu primera sesión desde la pestaña del día.</div></div>`;
   list.forEach(se => {
     const day = PLAN.find(d => d.key === se.day); let done = 0, vol = 0;
     se.ex.forEach(e => { const ds = doneSets(e.sets); done += ds.length; vol += statsOf(ds, EX_BY_ID[e.id]).vol; });
-    h += `<details class="hist-item"><summary><span><b>${fmtDate(se.date)}</b> · ${day ? day.name + ' — ' + esc(day.title) : esc(se.day)}</span><span class="hist-meta">${done}/${day ? totalSets(day) : '?'} series${se.durS ? ' · ⏱ ' + fmtDur(se.durS) : ''} · ${fmtInt(vol)} kg·rep</span></summary><div class="hist-body">`;
+    h += `<details class="hist-item" data-date="${esc(se.date)}"${se.date === CAL_OPEN ? ' open' : ''}><summary><span><b>${fmtDate(se.date)}</b> · ${day ? day.name + ' — ' + esc(day.title) : esc(se.day)}</span><span class="hist-meta">${done}/${day ? totalSets(day) : '?'} series${se.durS ? ' · ⏱ ' + fmtDur(se.durS) : ''} · ${fmtInt(vol)} kg·rep</span></summary><div class="hist-body">`;
     se.ex.forEach(e => { const ds = doneSets(e.sets); const ex = EX_BY_ID[e.id];
       h += `<div class="row"><b>${esc(e.vname || (ex ? ex.name : e.name))}</b> — ${ds.length ? ds.map(s => `${fmtKg(num(s.kg) || 0)}×${num(s.reps)}${num(s.rir) !== null ? ' @' + num(s.rir) : ''}`).join(' · ') : '<span class="hist-meta">sin series completadas</span>'}</div>`; });
     h += `<div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label class="hist-meta">Fecha <input type="date" class="date-in" data-act="sess-date" data-id="${esc(se.id)}" value="${esc(se.date)}"></label>
       <button class="btn ghost small" data-act="del-session" data-id="${esc(se.id)}">Borrar sesión</button></div></div></details>`;
   });
-  h += `</div>`;
+  h += `</details>`;
   // Comparador
   const allEx = []; PLAN.forEach(d => (d.ex || []).forEach(e => allEx.push(e)));
   const sel = S.ui.cmpEx && EX_BY_ID[S.ui.cmpEx] ? S.ui.cmpEx : allEx[0].id;
@@ -1506,7 +1539,7 @@ function refreshSessionBits(exId) {
 }
 function onClick(ev) {
   const t = ev.target.closest('[data-tab],[data-act]'); if (!t) return;
-  if (t.dataset.tab) { if (t.dataset.tab === 'train' && S.ui.tab === 'train') S.ui.pick = null; if (t.dataset.tab !== S.ui.tab) { FOLD = {}; FUI = blankFUI(); } S.ui.tab = t.dataset.tab; save(); render(); window.scrollTo({ top: document.getElementById('nav').offsetTop, behavior:'smooth' }); return; }
+  if (t.dataset.tab) { if (t.dataset.tab === 'train' && S.ui.tab === 'train') S.ui.pick = null; if (t.dataset.tab !== S.ui.tab) { FOLD = {}; FUI = blankFUI(); CALM = null; CAL_OPEN = null; } S.ui.tab = t.dataset.tab; save(); render(); window.scrollTo({ top: document.getElementById('nav').offsetTop, behavior:'smooth' }); return; }
   const act = t.dataset.act;
   if (act && act.startsWith('fd-')) { foodClick(act, t); return; }
   if (act === 'pick' || act === 'unpick') { S.ui.pick = act === 'pick' ? t.dataset.k : null; FOLD = {}; save(); render(); window.scrollTo({ top: 0 }); return; }
@@ -1551,6 +1584,12 @@ function onClick(ev) {
     buzz(40); showSummary(S.sessions[S.sessions.length - 1]);
   } else if (act === 'sum-close') {
     const m = document.getElementById('sum-modal'); if (m) m.remove();
+  } else if (act === 'cal-move') {
+    const [y, m] = (CALM || todayISO().slice(0, 7)).split('-').map(Number), d = new Date(y, m - 1 + (+t.dataset.d), 1);
+    CALM = d.getFullYear() + '-' + pad(d.getMonth() + 1); CAL_OPEN = null; render();
+  } else if (act === 'cal-day') {
+    CAL_OPEN = t.dataset.date; FOLD.ses = true; render();
+    const el = document.querySelector(`.hist-item[data-date="${t.dataset.date}"]`); if (el && el.scrollIntoView) el.scrollIntoView({ block:'center', behavior:'smooth' });
   } else if (act === 'clear-draft') {
     if (!confirm('¿Vaciar todas las series de este registro?')) return;
     delete S.drafts[curDay().key]; save(); render();
